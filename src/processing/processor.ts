@@ -57,6 +57,15 @@ export class AttachmentProcessor {
         return this.finish(record, "diverted", { code: "EX-03", reason: `Document classified as ${classification.kind}`, retryable: false });
       }
 
+      // Credit documents require explicit fiscal sign handling before registration.
+      // Review markers in OCR and filenames so a credit is not recorded as payable.
+      const creditEvidence = [classification.recognizedText ?? "", input.originalFilename]
+        .some((value) => /\b(?:abono|rectificativa|credit\s+note)\b/i.test(value));
+      if (creditEvidence) {
+        return this.finish(record, "review_required", {
+          code: "EX-05", reason: "Credit document requires fiscal review", retryable: false,
+        });
+      }
       // OCR text is transient: it is reused only to corroborate fiscal labels when
       // the invoice model omitted them, and is never persisted in process state.
       const extraction = await this.dependencies.extractor.extract(input, {
