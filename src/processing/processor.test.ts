@@ -196,3 +196,18 @@ test("isolates a failed attachment from the remaining message", async () => {
   assert.deepEqual(results.map((result) => result.state), ["review_required", "completed"]);
   assert.equal(results[0].exception?.code, "EX-04");
 });
+
+test("routes an explicitly identified credit note to review before fiscal registration", async () => {
+  const context = setup({
+    classifier: { classify: async () => ({
+      kind: "invoice", confidence: 0.95, reasons: ["invoice"],
+      recognizedText: "Abono\nAbono - por favor no pagar.",
+    }) },
+  });
+  const result = await context.processor.process(input());
+  assert.equal(result.state, "review_required");
+  assert.equal(result.exception?.reason, "Credit document requires fiscal review");
+  assert.equal(context.extractionCalls(), 0);
+  assert.equal(context.registry.entries.size, 0);
+  assert.equal(context.documents.documents.size, 0);
+});

@@ -56,3 +56,20 @@ test("clears a stale planned payment date when its forecast becomes pending", as
   assert.equal(update?.EstadoPago, "Pendiente");
   assert.equal(update?.ImportePagoPrevistoPresentacion, "145,20 EUR");
 });
+
+test("projects a negative invoice as a negative credit balance", async () => {
+  const writes: Array<Record<string, unknown>> = [];
+  const client = new GraphClient({ getAccessToken: async () => "token" }, async (url, init) => {
+    const path = new URL(url).pathname + new URL(url).search;
+    if (path.includes("/lists?$select")) return Response.json({ value: ["RegistroFacturas", "PrevisionesPagos", "Conciliaciones", "MovimientosBancarios", "ConsultaPagosCopilot"].map((displayName) => ({ id: displayName, displayName })) });
+    if (path.includes("RegistroFacturas/items?%24expand")) return Response.json({ value: [{ id: "credit", fields: { ProcessId: "credit-1", Proveedor: "ACME", NumeroFactura: "C-1", Total: -358.09, Moneda: "EUR" } }] });
+    if (path.includes("PrevisionesPagos/items?%24expand") || path.includes("Conciliaciones/items?%24expand") || path.includes("MovimientosBancarios/items?%24expand") || path.includes("ConsultaPagosCopilot/items?%24expand")) return Response.json({ value: [] });
+    if (path.endsWith("ConsultaPagosCopilot/items") && init?.method === "POST") { writes.push((JSON.parse(String(init.body)) as { fields: Record<string, unknown> }).fields); return Response.json({ id: "credit-query" }, { status: 201 }); }
+    throw new Error(`Unexpected ${path}`);
+  });
+  await new SharePointPaymentQueryProjector(client, { siteId: "site", invoicesList: "RegistroFacturas", forecastsList: "PrevisionesPagos", reconciliationsList: "Conciliaciones", movementsList: "MovimientosBancarios", queryList: "ConsultaPagosCopilot" }).run();
+  assert.equal(writes[0].ImporteFacturaMenor, -35809);
+  assert.equal(writes[0].ImportePendienteMenor, -35809);
+  assert.equal(writes[0].ImportePendientePresentacion, "-358,09 EUR");
+  assert.equal(writes[0].EstadoPago, "Pendiente");
+});
