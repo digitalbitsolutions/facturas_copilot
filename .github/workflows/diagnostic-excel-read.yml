@@ -1,0 +1,56 @@
+name: Temporary Graph Excel read diagnostic
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  temporary-diagnostic:
+    runs-on: ubuntu-latest
+    environment: prod
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - name: Prepare known production package
+        uses: actions/checkout@v6
+        with:
+          ref: 579b9184d3be7cfe847380754948f894397ad1f4
+          path: baseline
+      - name: Build known production package
+        working-directory: baseline
+        run: npm ci && npm run build && npm prune --omit=dev
+      - name: Verify only diagnostic deployment will be replaced
+        shell: bash
+        run: |
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - run: npm prune --omit=dev
+      - name: Package probe without baseline or repository history
+        run: zip -qr "$RUNNER_TEMP/diagnostic.zip" . -x 'baseline/*' '.git/*'
+      - name: Deploy temporary read-only probe
+        id: deploy_probe
+        uses: Azure/functions-action@v1
+        with:
+          app-name: func-facturas-copilot-prod-x3vbp5xlyl4ua
+          package: ${{ runner.temp }}/diagnostic.zip
+      - name: Allow startup diagnostic to run
+        run: sleep 90
+      - name: Verify production branch has not advanced
+        id: verify_restore
+        if: always() && steps.deploy_probe.outcome != 'skipped'
+        run: test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+      - name: Restore known production package
+        if: always() && steps.deploy_probe.outcome != 'skipped' && steps.verify_restore.outcome == 'success'
+        uses: Azure/functions-action@v1
+        with:
+          app-name: func-facturas-copilot-prod-x3vbp5xlyl4ua
+          package: baseline
