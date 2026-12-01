@@ -5,6 +5,21 @@ import { DocumentIntelligenceInvoiceExtractor } from "../extraction/index.ts";
 import { resolveSupplierIdentity, validateInvoice, validationConfigForSupplier } from "../invoices/index.ts";
 import { bankImportConfigForProfile, GraphClient, ManagedIdentityTokenProvider, SharePointBankPoller, SharePointDocumentRepository, SharePointExceptionResolutionStore, SharePointInvoiceMailboxPoller, SharePointInvoiceRegistry, SharePointPaymentForecastPoller, SharePointPaymentQueryProjector, SharePointProcessStore, SharePointRecipientDirectory, SharePointReconciliationStore, SharePointSupplierDirectory } from "../microsoft365/index.ts";
 import { AttachmentProcessor } from "../processing/index.ts";
+import { diagnosticExcelRead } from "../microsoft365/diagnostic-excel-read.ts";
+
+// Temporary probe; its annual schedule prevents normal recurring execution.
+// runOnStartup can fire once per host instance, including after restarts.
+app.timer("diagnosticExcelReadOnce", {
+  schedule: "0 0 0 1 1 *",
+  runOnStartup: true,
+  handler: async (_timer, context) => {
+    if (Date.now() >= Date.parse("2026-12-01T04:00:00Z")) { context.log("GRAPH_EXCEL_READ_PROBE expired"); return; }
+    const driveId = process.env.M365_SHAREPOINT_DRIVE_ID;
+    if (!driveId) { context.log("GRAPH_EXCEL_READ_PROBE", { status: "error", stage: "configuration" }); return; }
+    const result = await diagnosticExcelRead(new GraphClient(new ManagedIdentityTokenProvider()), driveId);
+    context.log("GRAPH_EXCEL_READ_PROBE", result);
+  },
+});
 
 function json(status: number, body: unknown): HttpResponseInit {
   return { status, jsonBody: body, headers: { "content-type": "application/json; charset=utf-8" } };
